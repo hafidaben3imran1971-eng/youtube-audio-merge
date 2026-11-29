@@ -67,17 +67,16 @@ jobs:
             --manifest manifest.json
           cat manifest.json
 
-      - name: Send clips back to n8n
+      - name: Send clips to Google Apps Script (Drive "Clips Ready")
         env:
-          CALLBACK_URL: "https://hafidaben3imran1971.app.n8n.cloud/webhook/sports-clip-callback"
-          SOURCE_URL: ${{ inputs.video_url }}
+          CALLBACK_URL: "https://script.google.com/macros/s/AKfycbxUsUWjeoxYxoh1Z2QZvsaeyKf4qmSp09qI8Ehg2sgfQznKkyV-fTlzmFyc5KQO_VcJ/exec"
         run: |
           for f in output/highlight_*.mp4; do
-            echo "Uploading $f ..."
-            curl -X POST "$CALLBACK_URL" \
-              --form-string "source_url=$SOURCE_URL" \
-              --form-string "filename=$(basename "$f")" \
-              -F "file=@${f};type=video/mp4"
+            fname="$(basename "$f")"
+            echo "Uploading $f as $fname ..."
+            curl -L -X POST "${CALLBACK_URL}?action=sports_clip&filename=${fname}" \
+              --data-binary "@${f}" \
+              -H "Content-Type: video/mp4"
           done
 
       - name: Upload clips as workflow artifacts (backup)
