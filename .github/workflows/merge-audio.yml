@@ -1,0 +1,69 @@
+name: Merge Audio Into Video
+
+on:
+  repository_dispatch:
+    types: [merge-audio]
+
+jobs:
+  merge:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - name: Download the source video
+        env:
+          VIDEO_URL: ${{ github.event.client_payload.video_url }}
+        run: |
+          curl -L -o input.mp4 "$VIDEO_URL"
+          ls -lh input.mp4
+
+      - name: Pick the matching mood track and download it (Kevin MacLeod / incompetech.com, CC-BY)
+        env:
+          MOOD: ${{ github.event.client_payload.mood }}
+        run: |
+          case "$MOOD" in
+            energetic) FILE="Raving Energy (faster).mp3"; TITLE="Raving Energy (faster)" ;;
+            epic)      FILE="Strength of the Titans.mp3"; TITLE="Strength of the Titans" ;;
+            emotional) FILE="Night Vigil.mp3";             TITLE="Night Vigil" ;;
+            calm)      FILE="Morning.mp3";                 TITLE="Morning" ;;
+            upbeat)    FILE="Paradise_Found.mp3";           TITLE="Paradise Found" ;;
+            dramatic)  FILE="Gothamlicious.mp3";            TITLE="Gothamlicious" ;;
+            *)         FILE="Raving Energy (faster).mp3"; TITLE="Raving Energy (faster)" ;;
+          esac
+          ENCODED=$(python3 -c "import urllib.parse,sys; print(urllib.parse.quote(sys.argv[1]))" "$FILE")
+          curl -L -o track.mp3 "https://incompetech.com/music/royalty-free/mp3-royaltyfree/$ENCODED"
+          ls -lh track.mp3
+          SIZE=$(stat -c%s track.mp3)
+          if [ "$SIZE" -lt 20000 ]; then
+            echo "Download looked wrong (too small), falling back to default track"
+            curl -L -o track.mp3 "https://incompetech.com/music/royalty-free/mp3-royaltyfree/Raving%20Energy%20%28faster%29.mp3"
+            TITLE="Raving Energy (faster)"
+          fi
+          echo "MUSIC_TITLE=$TITLE" >> "$GITHUB_ENV"
+
+      - name: Merge audio with video (video stream untouched, music mixed under the original audio, looped to length)
+        run: |
+          ffmpeg -y -i input.mp4 -stream_loop -1 -i track.mp3 \
+            -filter_complex "[0:a]volume=1.0[a0];[1:a]volume=0.2[a1];[a0][a1]amix=inputs=2:duration=first:dropout_transition=2[aout]" \
+            -map 0:v -map "[aout]" -c:v copy -c:a aac -shortest output.mp4
+          ls -lh output.mp4
+
+      - name: Send the merged video back to n8n
+        env:
+          CALLBACK_URL: ${{ github.event.client_payload.callback_url }}
+          TITLE: ${{ github.event.client_payload.title }}
+          DESCRIPTION: ${{ github.event.client_payload.description }}
+          TAGS: ${{ github.event.client_payload.tags }}
+          CATEGORY_ID: ${{ github.event.client_payload.categoryId }}
+        run: |
+          FULL_DESCRIPTION="${DESCRIPTION}
+
+          Music: ${MUSIC_TITLE} by Kevin MacLeod (incompetech.com)
+          Licensed under Creative Commons: By Attribution 4.0 License
+          http://creativecommons.org/licenses/by/4.0/"
+
+          curl -X POST "$CALLBACK_URL" \
+            --form-string "title=$TITLE" \
+            --form-string "description=$FULL_DESCRIPTION" \
+            --form-string "tags=$TAGS" \
+            --form-string "categoryId=$CATEGORY_ID" \
+            -F "file=@output.mp4;type=video/mp4"
