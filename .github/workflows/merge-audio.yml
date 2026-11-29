@@ -17,17 +17,18 @@ jobs:
           ls -lh input.mp4
 
       - name: Pick the matching mood track and download it (Kevin MacLeod / incompetech.com, CC-BY)
+        if: github.event.client_payload.skip_music != true
         env:
           MOOD: ${{ github.event.client_payload.mood }}
         run: |
           case "$MOOD" in
             energetic) FILE="Raving Energy (faster).mp3"; TITLE="Raving Energy (faster)" ;;
-            epic)      FILE="Strength of the Titans.mp3"; TITLE="Strength of the Titans" ;;
-            emotional) FILE="Night Vigil.mp3";             TITLE="Night Vigil" ;;
-            calm)      FILE="Morning.mp3";                 TITLE="Morning" ;;
-            upbeat)    FILE="Paradise_Found.mp3";           TITLE="Paradise Found" ;;
-            dramatic)  FILE="Gothamlicious.mp3";            TITLE="Gothamlicious" ;;
-            *)         FILE="Raving Energy (faster).mp3"; TITLE="Raving Energy (faster)" ;;
+            epic) FILE="Strength of the Titans.mp3"; TITLE="Strength of the Titans" ;;
+            emotional) FILE="Night Vigil.mp3"; TITLE="Night Vigil" ;;
+            calm) FILE="Morning.mp3"; TITLE="Morning" ;;
+            upbeat) FILE="Paradise_Found.mp3"; TITLE="Paradise Found" ;;
+            dramatic) FILE="Gothamlicious.mp3"; TITLE="Gothamlicious" ;;
+            *) FILE="Raving Energy (faster).mp3"; TITLE="Raving Energy (faster)" ;;
           esac
           ENCODED=$(python3 -c "import urllib.parse,sys; print(urllib.parse.quote(sys.argv[1]))" "$FILE")
           curl -L -o track.mp3 "https://incompetech.com/music/royalty-free/mp3-royaltyfree/$ENCODED"
@@ -45,10 +46,17 @@ jobs:
         run: sudo apt-get update && sudo apt-get install -y ffmpeg
 
       - name: Merge audio with video (video stream untouched, music mixed under the original audio, looped to length)
+        if: github.event.client_payload.skip_music != true
         run: |
           ffmpeg -y -i input.mp4 -stream_loop -1 -i track.mp3 \
             -filter_complex "[0:a]volume=1.0[a0];[1:a]volume=0.2[a1];[a0][a1]amix=inputs=2:duration=first:dropout_transition=2[aout]" \
             -map 0:v -map "[aout]" -c:v copy -c:a aac -shortest output.mp4
+          ls -lh output.mp4
+
+      - name: Skip music mix (clip already has real audio) - pass video through unchanged
+        if: github.event.client_payload.skip_music == true
+        run: |
+          cp input.mp4 output.mp4
           ls -lh output.mp4
 
       - name: Send the merged video back to n8n
@@ -59,11 +67,15 @@ jobs:
           TAGS: ${{ github.event.client_payload.tags }}
           CATEGORY_ID: ${{ github.event.client_payload.categoryId }}
         run: |
-          FULL_DESCRIPTION="${DESCRIPTION}
+          if [ -n "$MUSIC_TITLE" ]; then
+            FULL_DESCRIPTION="${DESCRIPTION}
 
           Music: ${MUSIC_TITLE} by Kevin MacLeod (incompetech.com)
           Licensed under Creative Commons: By Attribution 4.0 License
           http://creativecommons.org/licenses/by/4.0/"
+          else
+            FULL_DESCRIPTION="${DESCRIPTION}"
+          fi
 
           curl -X POST "$CALLBACK_URL" \
             --form-string "title=$TITLE" \
