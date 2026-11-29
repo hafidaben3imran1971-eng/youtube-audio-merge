@@ -32,6 +32,7 @@ jobs:
           ENCODED=$(python3 -c "import urllib.parse,sys; print(urllib.parse.quote(sys.argv[1]))" "$FILE")
           curl -L -o track.mp3 "https://incompetech.com/music/royalty-free/mp3-royaltyfree/$ENCODED"
           ls -lh track.mp3
+          # Safety check: if the download failed (tiny/HTML error page), fall back to a known-good track
           SIZE=$(stat -c%s track.mp3)
           if [ "$SIZE" -lt 20000 ]; then
             echo "Download looked wrong (too small), falling back to default track"
@@ -39,6 +40,9 @@ jobs:
             TITLE="Raving Energy (faster)"
           fi
           echo "MUSIC_TITLE=$TITLE" >> "$GITHUB_ENV"
+
+      - name: Install ffmpeg
+        run: sudo apt-get update && sudo apt-get install -y ffmpeg
 
       - name: Merge audio with video (video stream untouched, music mixed under the original audio, looped to length)
         run: |
