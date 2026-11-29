@@ -40,11 +40,13 @@ jobs:
           ls -lh input.mp4
 
       - name: Extract highlight clips
+        env:
+          NUM_CLIPS: ${{ inputs.num_clips }}
         run: |
           python3 sports-highlights/extract_highlights.py \
             --input input.mp4 \
             --outdir output \
-            --num-clips "${{ inputs.num_clips }}" \
+            --num-clips "$NUM_CLIPS" \
             --before 6 --after 16 --min-gap 45 \
             --manifest manifest.json
           cat manifest.json
@@ -52,11 +54,12 @@ jobs:
       - name: Send clips back to n8n
         env:
           CALLBACK_URL: "https://hafidaben3imran1971.app.n8n.cloud/webhook/sports-clip-callback"
+          SOURCE_URL: ${{ inputs.video_url }}
         run: |
           for f in output/highlight_*.mp4; do
             echo "Uploading $f ..."
             curl -X POST "$CALLBACK_URL" \
-              --form-string "source_url=${{ inputs.video_url }}" \
+              --form-string "source_url=$SOURCE_URL" \
               --form-string "filename=$(basename "$f")" \
               -F "file=@${f};type=video/mp4"
           done
