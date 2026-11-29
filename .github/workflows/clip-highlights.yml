@@ -1,0 +1,69 @@
+name: Clip Sports Highlights
+
+on:
+  workflow_dispatch:
+    inputs:
+      video_url:
+        description: "Direct URL or YouTube/platform link to the source video"
+        required: true
+        type: string
+      num_clips:
+        description: "How many highlight clips to produce (1 or 2)"
+        required: false
+        default: "2"
+        type: string
+
+jobs:
+  clip:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+
+      - name: Install ffmpeg
+        run: sudo apt-get update && sudo apt-get install -y ffmpeg
+
+      - name: Install Python dependencies
+        run: pip install --no-cache-dir numpy yt-dlp
+
+      - name: Download the source video
+        env:
+          VIDEO_URL: ${{ inputs.video_url }}
+        run: |
+          yt-dlp -f "mp4/bestvideo+bestaudio" --merge-output-format mp4 -o input.mp4 "$VIDEO_URL"
+          ls -lh input.mp4
+
+      - name: Extract highlight clips
+        run: |
+          python3 sports-highlights/extract_highlights.py \
+            --input input.mp4 \
+            --outdir output \
+            --num-clips "${{ inputs.num_clips }}" \
+            --before 6 --after 16 --min-gap 45 \
+            --manifest manifest.json
+          cat manifest.json
+
+      - name: Send clips back to n8n
+        env:
+          CALLBACK_URL: "https://hafidaben3imran1971.app.n8n.cloud/webhook/sports-clip-callback"
+        run: |
+          for f in output/highlight_*.mp4; do
+            echo "Uploading $f ..."
+            curl -X POST "$CALLBACK_URL" \
+              --form-string "source_url=${{ inputs.video_url }}" \
+              --form-string "filename=$(basename "$f")" \
+              -F "file=@${f};type=video/mp4"
+          done
+
+      - name: Upload clips as workflow artifacts (backup)
+        uses: actions/upload-artifact@v4
+        with:
+          name: highlight-clips
+          path: output/*.mp4
+          retention-days: 7
