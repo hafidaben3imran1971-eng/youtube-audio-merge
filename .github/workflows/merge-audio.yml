@@ -59,13 +59,14 @@ jobs:
           cp input.mp4 output.mp4
           ls -lh output.mp4
 
-      - name: Send the merged video back to n8n
+      - name: Send the merged video to Google Apps Script
         env:
           CALLBACK_URL: ${{ github.event.client_payload.callback_url }}
           TITLE: ${{ github.event.client_payload.title }}
           DESCRIPTION: ${{ github.event.client_payload.description }}
           TAGS: ${{ github.event.client_payload.tags }}
           CATEGORY_ID: ${{ github.event.client_payload.categoryId }}
+          DRIVE_FILE_ID: ${{ github.event.client_payload.drive_file_id }}
         run: |
           if [ -n "$MUSIC_TITLE" ]; then
             FULL_DESCRIPTION="${DESCRIPTION}
@@ -77,9 +78,12 @@ jobs:
             FULL_DESCRIPTION="${DESCRIPTION}"
           fi
 
-          curl -X POST "$CALLBACK_URL" \
-            --form-string "title=$TITLE" \
-            --form-string "description=$FULL_DESCRIPTION" \
-            --form-string "tags=$TAGS" \
-            --form-string "categoryId=$CATEGORY_ID" \
-            -F "file=@output.mp4;type=video/mp4"
+          ENC_TITLE=$(python3 -c "import urllib.parse,sys; print(urllib.parse.quote(sys.argv[1]))" "$TITLE")
+          ENC_DESCRIPTION=$(python3 -c "import urllib.parse,sys; print(urllib.parse.quote(sys.argv[1]))" "$FULL_DESCRIPTION")
+          ENC_TAGS=$(python3 -c "import urllib.parse,sys; print(urllib.parse.quote(sys.argv[1]))" "$TAGS")
+          ENC_CATEGORY_ID=$(python3 -c "import urllib.parse,sys; print(urllib.parse.quote(sys.argv[1]))" "$CATEGORY_ID")
+          ENC_DRIVE_FILE_ID=$(python3 -c "import urllib.parse,sys; print(urllib.parse.quote(sys.argv[1]))" "$DRIVE_FILE_ID")
+
+          curl -L -X POST "${CALLBACK_URL}&title=${ENC_TITLE}&description=${ENC_DESCRIPTION}&tags=${ENC_TAGS}&categoryId=${ENC_CATEGORY_ID}&drive_file_id=${ENC_DRIVE_FILE_ID}" \
+            --data-binary "@output.mp4" \
+            -H "Content-Type: video/mp4"
