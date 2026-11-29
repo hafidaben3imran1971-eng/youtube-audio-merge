@@ -32,11 +32,27 @@ jobs:
       - name: Install Python dependencies
         run: pip install --no-cache-dir numpy yt-dlp
 
+      - name: Write YouTube cookies (if provided)
+        env:
+          YTDLP_COOKIES: ${{ secrets.YTDLP_COOKIES }}
+        run: |
+          if [ -n "$YTDLP_COOKIES" ]; then
+            printf '%s' "$YTDLP_COOKIES" > cookies.txt
+            echo "Cookies file written ($(wc -l < cookies.txt) lines)."
+          else
+            echo "No YTDLP_COOKIES secret set; proceeding without cookies."
+          fi
+
       - name: Download the source video
         env:
           VIDEO_URL: ${{ inputs.video_url }}
         run: |
-          yt-dlp -f "mp4/bestvideo+bestaudio" --merge-output-format mp4 -o input.mp4 "$VIDEO_URL"
+          if [ -s cookies.txt ]; then
+            COOKIE_ARGS="--cookies cookies.txt"
+          else
+            COOKIE_ARGS=""
+          fi
+          yt-dlp $COOKIE_ARGS -f "mp4/bestvideo+bestaudio" --merge-output-format mp4 -o input.mp4 "$VIDEO_URL"
           ls -lh input.mp4
 
       - name: Extract highlight clips
