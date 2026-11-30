@@ -86,7 +86,7 @@ jobs:
             echo "EOF"
           } >> "$GITHUB_ENV"
 
-      - name: Upload the merged video directly to YouTube (TiK TiK Solo ð¥)
+      - name: Upload the merged video directly to YouTube (TiK TiK Solo 🔥)
         env:
           YOUTUBE_CLIENT_ID: ${{ secrets.YOUTUBE_CLIENT_ID }}
           YOUTUBE_CLIENT_SECRET: ${{ secrets.YOUTUBE_CLIENT_SECRET }}
