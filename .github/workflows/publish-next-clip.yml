@@ -1,0 +1,72 @@
+name: Publish Next Clip To YouTube
+
+on:
+  # Every 4 hours. Minute 17 rather than 0: GitHub's scheduler is busiest on
+  # the hour, so an off-hour minute starts sooner. Runs can still be a few
+  # minutes late, and very occasionally a slot is skipped - that is GitHub's
+  # scheduler, not this workflow.
+  schedule:
+    - cron: "17 */4 * * *"
+  # Lets you publish immediately from the Actions tab without waiting.
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+# Never let two runs publish at the same time.
+concurrency:
+  group: publish-next-clip
+  cancel-in-progress: false
+
+jobs:
+  publish:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+
+      - name: Install Python dependencies
+        run: |
+          pip install --no-cache-dir \
+            google-auth google-auth-httplib2 google-api-python-client
+
+      - name: Publish the next clip
+        env:
+          GDRIVE_SERVICE_ACCOUNT_JSON: ${{ secrets.GDRIVE_SERVICE_ACCOUNT_JSON }}
+          YOUTUBE_CLIENT_ID: ${{ secrets.YOUTUBE_CLIENT_ID }}
+          YOUTUBE_CLIENT_SECRET: ${{ secrets.YOUTUBE_CLIENT_SECRET }}
+          YOUTUBE_REFRESH_TOKEN: ${{ secrets.YOUTUBE_REFRESH_TOKEN }}
+          GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
+          CLIPS_FOLDER_ID: "1EJVBmI6F61MihMCEmrzOGSFHqVIqStpG"
+          POSTED_FOLDER_ID: "1y8Fkr0-xcmqzVVsYK5b0LRRZxlwzL3wF"
+        run: |
+          printf '%s' "$GDRIVE_SERVICE_ACCOUNT_JSON" > service_account.json
+          python3 scripts/publish_next_clip.py
+
+      - name: Clean up credentials and media
+        if: always()
+        run: rm -f service_account.json clip.mp4
+
+      - name: Keep the schedule alive
+        if: always()
+        run: |
+          # GitHub disables cron workflows in a repository that has had no
+          # activity for 60 days. Push a dated marker at most once a month so
+          # that never happens and the pipeline keeps running untouched.
+          LAST_COMMIT=$(git log -1 --format=%ct)
+          AGE_DAYS=$(( ( $(date +%s) - LAST_COMMIT ) / 86400 ))
+          echo "Last commit was $AGE_DAYS day(s) ago."
+          if [ "$AGE_DAYS" -ge 25 ]; then
+            date -u +"%Y-%m-%dT%H:%M:%SZ" > .keepalive
+            git config user.name "github-actions[bot]"
+            git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+            git add .keepalive
+            git commit -m "chore: keep the scheduled workflow alive"
+            git push
+          fi
