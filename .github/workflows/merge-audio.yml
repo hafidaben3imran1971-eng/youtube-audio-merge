@@ -45,6 +45,14 @@ jobs:
       - name: Install ffmpeg
         run: sudo apt-get update && sudo apt-get install -y ffmpeg
 
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+
+      - name: Install Python dependencies
+        run: pip install --no-cache-dir google-auth google-api-python-client
+
       - name: Merge audio with video (video stream untouched, music mixed under the original audio, looped to length)
         if: github.event.client_payload.skip_music != true
         run: |
@@ -59,14 +67,9 @@ jobs:
           cp input.mp4 output.mp4
           ls -lh output.mp4
 
-      - name: Send the merged video to Google Apps Script
+      - name: Build final description (with music credit if used)
         env:
-          CALLBACK_URL: ${{ github.event.client_payload.callback_url }}
-          TITLE: ${{ github.event.client_payload.title }}
           DESCRIPTION: ${{ github.event.client_payload.description }}
-          TAGS: ${{ github.event.client_payload.tags }}
-          CATEGORY_ID: ${{ github.event.client_payload.categoryId }}
-          DRIVE_FILE_ID: ${{ github.event.client_payload.drive_file_id }}
         run: |
           if [ -n "$MUSIC_TITLE" ]; then
             FULL_DESCRIPTION="${DESCRIPTION}
@@ -77,13 +80,130 @@ jobs:
           else
             FULL_DESCRIPTION="${DESCRIPTION}"
           fi
+          {
+            echo "FULL_DESCRIPTION<<EOF"
+            echo "$FULL_DESCRIPTION"
+            echo "EOF"
+          } >> "$GITHUB_ENV"
 
-          ENC_TITLE=$(python3 -c "import urllib.parse,sys; print(urllib.parse.quote(sys.argv[1]))" "$TITLE")
-          ENC_DESCRIPTION=$(python3 -c "import urllib.parse,sys; print(urllib.parse.quote(sys.argv[1]))" "$FULL_DESCRIPTION")
-          ENC_TAGS=$(python3 -c "import urllib.parse,sys; print(urllib.parse.quote(sys.argv[1]))" "$TAGS")
-          ENC_CATEGORY_ID=$(python3 -c "import urllib.parse,sys; print(urllib.parse.quote(sys.argv[1]))" "$CATEGORY_ID")
-          ENC_DRIVE_FILE_ID=$(python3 -c "import urllib.parse,sys; print(urllib.parse.quote(sys.argv[1]))" "$DRIVE_FILE_ID")
+      - name: Upload the merged video directly to YouTube (TiK TiK Solo ð¥)
+        env:
+          YOUTUBE_CLIENT_ID: ${{ secrets.YOUTUBE_CLIENT_ID }}
+          YOUTUBE_CLIENT_SECRET: ${{ secrets.YOUTUBE_CLIENT_SECRET }}
+          YOUTUBE_REFRESH_TOKEN: ${{ secrets.YOUTUBE_REFRESH_TOKEN }}
+          GDRIVE_SERVICE_ACCOUNT_JSON: ${{ secrets.GDRIVE_SERVICE_ACCOUNT_JSON }}
+          TITLE: ${{ github.event.client_payload.title }}
+          DESCRIPTION: ${{ env.FULL_DESCRIPTION }}
+          TAGS: ${{ github.event.client_payload.tags }}
+          CATEGORY_ID: ${{ github.event.client_payload.categoryId }}
+          DRIVE_FILE_ID: ${{ github.event.client_payload.drive_file_id }}
+        run: |
+          printf '%s' "$GDRIVE_SERVICE_ACCOUNT_JSON" > service_account.json
 
-          curl -L -X POST "${CALLBACK_URL}&title=${ENC_TITLE}&description=${ENC_DESCRIPTION}&tags=${ENC_TAGS}&categoryId=${ENC_CATEGORY_ID}&drive_file_id=${ENC_DRIVE_FILE_ID}" \
-            --data-binary "@output.mp4" \
-            -H "Content-Type: video/mp4"
+          python3 - <<'PYEOF'
+          import json
+          import os
+          import urllib.error
+          import urllib.parse
+          import urllib.request
+
+          def get_access_token():
+              data = urllib.parse.urlencode({
+                  "client_id": os.environ["YOUTUBE_CLIENT_ID"],
+                  "client_secret": os.environ["YOUTUBE_CLIENT_SECRET"],
+                  "refresh_token": os.environ["YOUTUBE_REFRESH_TOKEN"],
+                  "grant_type": "refresh_token",
+              }).encode()
+              req = urllib.request.Request("https://oauth2.googleapis.com/token", data=data)
+              with urllib.request.urlopen(req) as resp:
+                  return json.load(resp)["access_token"]
+
+          token = get_access_token()
+          print("Obtained YouTube access token.")
+
+          title = (os.environ.get("TITLE") or "Highlights")[:100]
+          description = (os.environ.get("DESCRIPTION") or "")[:5000]
+          tags = [t.strip() for t in (os.environ.get("TAGS") or "").split(",") if t.strip()]
+          category_id = str(os.environ.get("CATEGORY_ID") or "17")  # 17 = Sports
+
+          metadata = {
+              "snippet": {
+                  "title": title,
+                  "description": description,
+                  "tags": tags,
+                  "categoryId": category_id,
+              },
+              "status": {
+                  "privacyStatus": "public",
+                  "selfDeclaredMadeForKids": False,
+              },
+          }
+          metadata_bytes = json.dumps(metadata).encode("utf-8")
+
+          video_path = "output.mp4"
+          video_size = os.path.getsize(video_path)
+
+          init_req = urllib.request.Request(
+              "https://www.googleapis.com/upload/youtube/v3/videos?uploadType=resumable&part=snippet,status",
+              data=metadata_bytes,
+              method="POST",
+              headers={
+                  "Authorization": f"Bearer {token}",
+                  "Content-Type": "application/json; charset=UTF-8",
+                  "X-Upload-Content-Type": "video/mp4",
+                  "X-Upload-Content-Length": str(video_size),
+              },
+          )
+          try:
+              with urllib.request.urlopen(init_req) as resp:
+                  upload_url = resp.headers.get("Location")
+          except urllib.error.HTTPError as e:
+              print("Failed to start resumable upload session:", e.read().decode())
+              raise
+
+          print(f"Resumable upload session started: {upload_url}")
+
+          with open(video_path, "rb") as f:
+              video_data = f.read()
+
+          upload_req = urllib.request.Request(
+              upload_url,
+              data=video_data,
+              method="PUT",
+              headers={
+                  "Authorization": f"Bearer {token}",
+                  "Content-Type": "video/mp4",
+                  "Content-Length": str(video_size),
+              },
+          )
+          try:
+              with urllib.request.urlopen(upload_req) as resp:
+                  result = json.load(resp)
+          except urllib.error.HTTPError as e:
+              print("YouTube upload failed:", e.read().decode())
+              raise
+
+          video_id = result.get("id")
+          print("YouTube upload succeeded. Video ID:", video_id)
+          print(f"https://youtube.com/shorts/{video_id}")
+
+          # Best-effort cleanup: remove the source clip from Drive "Clips Ready"
+          # now that it has been published, so the scheduler doesn't re-process it.
+          drive_file_id = os.environ.get("DRIVE_FILE_ID")
+          if drive_file_id:
+              try:
+                  from google.oauth2 import service_account
+                  from googleapiclient.discovery import build
+
+                  creds = service_account.Credentials.from_service_account_file(
+                      "service_account.json",
+                      scopes=["https://www.googleapis.com/auth/drive"],
+                  )
+                  drive = build("drive", "v3", credentials=creds)
+                  drive.files().delete(fileId=drive_file_id).execute()
+                  print(f"Removed source Drive file {drive_file_id} after publishing.")
+              except Exception as e:
+                  print(f"Warning: could not clean up Drive file {drive_file_id}: {e}")
+          PYEOF
+
+          rm -f service_account.json
