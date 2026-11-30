@@ -69,7 +69,7 @@ jobs:
 
       - name: Send clips to Google Apps Script (Drive "Clips Ready")
         env:
-          CALLBACK_URL: "https://script.google.com/macros/s/AKfycbxUsUWjeoxYxoh1Z2QZvsaeyKf4qmSp09qI8Ehg2sgfQznKkyV-fTlzmFyc5KQO_VcJ/exec"
+          CALLBACK_URL: "https://script.google.com/macros/s/AKfycbxUfU8PQMUhHYecQE1VZDPPscCL_9M8R7viYfqxE9UFyYFu0v2frILsbbteQWpmCJN3/exec"
         run: |
           for f in output/highlight_*.mp4; do
             fname="$(basename "$f")"
