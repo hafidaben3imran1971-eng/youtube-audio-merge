@@ -30,7 +30,7 @@ jobs:
         run: sudo apt-get update && sudo apt-get install -y ffmpeg
 
       - name: Install Python dependencies
-        run: pip install --no-cache-dir numpy yt-dlp
+        run: pip install --no-cache-dir numpy yt-dlp google-auth google-api-python-client
 
       - name: Write YouTube cookies (if provided)
         env:
@@ -67,17 +67,46 @@ jobs:
             --manifest manifest.json
           cat manifest.json
 
-      - name: Send clips to Google Apps Script (Drive "Clips Ready")
+      - name: Upload clips directly to Google Drive ("Clips Ready")
         env:
-          CALLBACK_URL: "https://script.google.com/macros/s/AKfycbxUfU8PQMUhHYecQE1VZDPPscCL_9M8R7viYfqxE9UFyYFu0v2frILsbbteQWpmCJN3/exec"
+          GDRIVE_SERVICE_ACCOUNT_JSON: ${{ secrets.GDRIVE_SERVICE_ACCOUNT_JSON }}
+          DRIVE_FOLDER_ID: "1EJVBmI6F61MihMCEmrzOGSFHqVIqStpG"
         run: |
-          for f in output/highlight_*.mp4; do
-            fname="$(basename "$f")"
-            echo "Uploading $f as $fname ..."
-            curl -L -X POST "${CALLBACK_URL}?action=sports_clip&filename=${fname}" \
-              --data-binary "@${f}" \
-              -H "Content-Type: video/mp4"
-          done
+          printf '%s' "$GDRIVE_SERVICE_ACCOUNT_JSON" > service_account.json
+
+          python3 - <<'PYEOF'
+          import glob
+          import os
+
+          from google.oauth2 import service_account
+          from googleapiclient.discovery import build
+          from googleapiclient.http import MediaFileUpload
+
+          SCOPES = ["https://www.googleapis.com/auth/drive"]
+          creds = service_account.Credentials.from_service_account_file(
+              "service_account.json", scopes=SCOPES
+          )
+          drive = build("drive", "v3", credentials=creds)
+          folder_id = os.environ["DRIVE_FOLDER_ID"]
+
+          files = sorted(glob.glob("output/highlight_*.mp4"))
+          if not files:
+              print("No highlight clips found to upload.")
+
+          for path in files:
+              name = f"sports_{os.path.basename(path)}"
+              print(f"Uploading {path} as {name} to folder {folder_id} ...")
+              media = MediaFileUpload(path, mimetype="video/mp4", resumable=True)
+              metadata = {"name": name, "parents": [folder_id]}
+              uploaded = (
+                  drive.files()
+                  .create(body=metadata, media_body=media, fields="id,name")
+                  .execute()
+              )
+              print(f"  -> Drive file id: {uploaded.get('id')} name: {uploaded.get('name')}")
+          PYEOF
+
+          rm -f service_account.json
 
       - name: Upload clips as workflow artifacts (backup)
         uses: actions/upload-artifact@v4
