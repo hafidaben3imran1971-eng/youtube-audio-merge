@@ -40,7 +40,7 @@ YOUTUBE_TOKEN_URI = "https://oauth2.googleapis.com/token"
 SPORTS_CATEGORY_ID = "17"
 
 # Tried in order; the first model that answers wins.
-GEMINI_MODELS = ["gemini-2.5-flash", "gemini-2.0-flash", "gemini-flash-latest"]
+GEMINI_MODELS = ["gemini-3.8-flash", "gemini-flash-latest"]
 
 SERVICE_ACCOUNT_FILE = "service_account.json"
 LOCAL_CLIP = "clip.mp4"
